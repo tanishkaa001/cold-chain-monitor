@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ColdTrack · Cold-Chain Monitoring</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root { --bg:#f0f6f8; --panel:#fff; --ink:#0f172a; --ink2:#475569; --ink3:#94a3b8; --line:#e2e8f0;
+          --brand:#0e7490; --brand2:#e0f2f7; --ok:#16a34a; --warn:#d97706; --bad:#dc2626; --cold:#2563eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:linear-gradient(120deg,#083344,#0e7490); color:#fff; padding:18px 32px; display:flex; align-items:center; gap:16px; }
+  header h1 { margin:0; font-size:22px; } header .sub { opacity:.75; font-size:13px; }
+  header .spacer { flex:1; }
+  .chip { background:rgba(255,255,255,.12); border-radius:10px; padding:7px 12px; font-size:13px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  main { padding:24px 32px; display:grid; gap:20px; grid-template-columns:minmax(0, 1fr); }
+  .grid { display:grid; gap:16px; }
+  .grid > * { min-width:0; }
+  .sensors { grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:18px; }
+  .card h3 { margin:0 0 4px; font-size:16px; } .muted { color:var(--ink3); font-size:12.5px; }
+  .sensor { cursor:pointer; transition:transform .15s, box-shadow .15s; position:relative; overflow:hidden; }
+  .sensor:hover { transform:translateY(-2px); box-shadow:0 10px 24px rgba(15,23,42,.08); }
+  .sensor.sel { outline:2px solid var(--brand); }
+  .sensor .temp { font-size:40px; font-weight:800; letter-spacing:-1px; margin:10px 0 4px; }
+  .sensor .temp small { font-size:16px; color:var(--ink2); font-weight:600; }
+  .sensor .bar { position:absolute; inset:0 0 auto 0; height:5px; }
+  .range { height:8px; background:var(--line); border-radius:6px; position:relative; margin:10px 0 6px; }
+  .range .ok { position:absolute; top:0; bottom:0; background:#bbf7d0; border-radius:6px; }
+  .range .pin { position:absolute; top:-4px; width:4px; height:16px; border-radius:2px; background:var(--ink); }
+  .pill { display:inline-block; padding:3px 10px; border-radius:20px; font-size:11.5px; font-weight:800; letter-spacing:.04em; }
+  .OK { background:#dcfce7; color:var(--ok);} .WARNING { background:#fef3c7; color:var(--warn);}
+  .HIGH { background:#fee2e2; color:var(--bad);} .LOW { background:#dbeafe; color:var(--cold);}
+  .OFFLINE, .NODATA { background:#f1f5f9; color:var(--ink2);}
+  .two { grid-template-columns:2fr 1fr; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .seg button { border:1px solid var(--line); background:#fff; padding:6px 12px; border-radius:8px; cursor:pointer; font:inherit; }
+  .seg button.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+  .stats { grid-template-columns:repeat(6,1fr); margin-top:12px; }
+  .stat b { display:block; font-size:20px; } .stat span { font-size:11px; color:var(--ink3); font-weight:700; text-transform:uppercase; letter-spacing:.06em; }
+  .alert { border-left:4px solid var(--line); padding:10px 12px; border-radius:10px; background:#f8fafc; margin-bottom:8px; }
+  .alert.k-HIGH { border-color:var(--bad);} .alert.k-LOW { border-color:var(--cold);} .alert.k-RECOVERED, .alert.k-ONLINE { border-color:var(--ok);} .alert.k-OFFLINE { border-color:var(--warn);}
+  .alert b { font-size:13.5px; } .alert .t { color:var(--ink3); font-size:12px; float:right; }
+  input, select { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:9px; }
+  .btn { border:0; border-radius:9px; padding:8px 14px; font:inherit; font-weight:600; background:var(--brand); color:#fff; cursor:pointer; }
+  .btn.ghost { background:var(--brand2); color:var(--brand); }
+  .form { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; } .form label { font-size:12px; color:var(--ink2); display:grid; gap:4px; min-width:0; }
+  .form input { width:100%; min-width:0; }
+  .msg { font-size:13px; margin-top:8px; }
+  @media (max-width:1100px) { .two { grid-template-columns:1fr; } .stats { grid-template-columns:repeat(3,1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>❄ ColdTrack</h1><div class="sub" id="org">Cold-chain temperature monitoring</div></div>
+  <div class="spacer"></div>
+  <div class="chip" id="feed">Connecting…</div>
+  <div class="chip" id="clock"></div>
+</header>
+
+<main>
+  <section class="grid sensors" id="sensors"></section>
+
+  <section class="grid two">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div><h3 id="chartTitle">Select a sensor</h3><div class="muted" id="chartSub"></div></div>
+        <div class="seg" id="hours">
+          <button data-h="6">6 h</button><button data-h="24" class="on">24 h</button><button data-h="168">7 days</button><button data-h="336">14 days</button>
+        </div>
+      </div>
+      <canvas id="chart" height="110" style="margin-top:12px"></canvas>
+      <div class="grid stats" id="stats"></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><h3>Alerts</h3>
+        <label class="muted"><input type="checkbox" id="onlyOpen"> unacknowledged only</label></div>
+      <div id="alerts" style="margin-top:10px;max-height:470px;overflow:auto"></div>
+    </div>
+  </section>
+
+  <section class="grid two">
+    <div class="card">
+      <h3>Compliance report (PDF)</h3>
+      <div class="muted" style="margin-bottom:12px">Min / max / average, Mean Kinetic Temperature, time in range, every excursion with who acknowledged it, daily table and a sign-off box.</div>
+      <div class="row">
+        <select id="repSensor"></select>
+        <input type="date" id="repFrom"> → <input type="date" id="repTo">
+        <button class="btn" onclick="downloadReport()">⇩ Download PDF</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Alert channels</h3>
+      <div id="channels" class="row" style="margin:10px 0"></div>
+      <button class="btn ghost" onclick="testAlert()">Send test alert</button>
+      <div class="msg" id="testMsg"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3 id="editTitle">Sensor settings</h3>
+    <div class="muted" style="margin-bottom:12px">Pick a sensor card above to edit its safe range, or fill in a new MAC to add one.</div>
+    <form class="form" onsubmit="saveSensor(event)" style="grid-template-columns:repeat(6,1fr) auto">
+      <label>MAC<input id="fMac" required placeholder="CE6414CF6C61"></label>
+      <label>Name<input id="fName" required></label>
+      <label>Location<input id="fLoc"></label>
+      <label>Min °C<input id="fMin" type="number" step="0.1" required></label>
+      <label>Max °C<input id="fMax" type="number" step="0.1" required></label>
+      <label>Alarm delay (s)<input id="fDelay" type="number" min="0" value="120" required></label>
+      <div class="row" style="align-items:end"><button class="btn">Save</button></div>
+    </form>
+    <div class="msg" id="formMsg"></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let sensors = [], selected = null, hours = 24, chart = null, known = new Set();
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json' } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(Array.isArray(d.detail) ? d.detail[0].msg : (d.detail || 'Request failed'));
+  return d;
+}
+const fmt = (v, u = '°C', n = 1) => v == null ? '—' : `${(+v).toFixed(n)} ${u}`;
+const statusText = s => s.status === 'NO DATA' ? 'NODATA' : s.status;
+
+async function loadSensors() {
+  sensors = await api('/api/sensors');
+  if (!selected && sensors.length) select(sensors.find(s => s.temp != null)?.mac || sensors[0].mac);
+  $('sensors').innerHTML = sensors.map(s => {
+    const span = (s.max_temp - s.min_temp) * 2.2, lo = s.min_temp - (s.max_temp - s.min_temp) * 0.6;
+    const pos = v => Math.max(0, Math.min(100, (v - lo) / span * 100));
+    const color = { OK: 'var(--ok)', WARNING: 'var(--warn)', HIGH: 'var(--bad)', LOW: 'var(--cold)' }[s.status] || 'var(--ink3)';
+    return `<div class="card sensor ${s.mac === selected ? 'sel' : ''}" onclick="select('${s.mac}')">
+      <div class="bar" style="background:${color}"></div>
+      <div class="row" style="justify-content:space-between"><div><h3>${esc(s.name)}</h3><div class="muted">${esc(s.location)}</div></div>
+      <span class="pill ${statusText(s)}">${s.status}</span></div>
+      <div class="temp" style="color:${['HIGH','LOW'].includes(s.status) ? color : 'var(--ink)'}">${s.temp == null ? '--' : s.temp.toFixed(1)}<small> °C</small></div>
+      <div class="range"><div class="ok" style="left:${pos(s.min_temp)}%;width:${pos(s.max_temp) - pos(s.min_temp)}%"></div>
+        ${s.temp == null ? '' : `<div class="pin" style="left:${pos(s.temp)}%;background:${color}"></div>`}</div>
+      <div class="muted">Safe ${s.min_temp}° to ${s.max_temp}° · ${s.status === 'WARNING' ? 'out of range since ' + s.out_since : (s.seconds_ago == null ? 'no data yet' : s.seconds_ago < 5 ? 'live' : s.seconds_ago + ' s ago')}
+        ${s.hum != null ? ' · ' + s.hum + '% RH' : ''}${s.battery ? ' · ' + s.battery.toFixed(2) + ' V' : ''}</div></div>`;
+  }).join('');
+  const opts = sensors.map(s => `<option value="${s.mac}">${esc(s.name)}</option>`).join('');
+  if ($('repSensor').options.length !== sensors.length) { $('repSensor').innerHTML = opts; if (selected) $('repSensor').value = selected; }
+}
+
+function select(mac) {
+  selected = mac;
+  const s = sensors.find(x => x.mac === mac);
+  if (s) { $('fMac').value = s.mac; $('fName').value = s.name; $('fLoc').value = s.location; $('fMin').value = s.min_temp; $('fMax').value = s.max_temp; $('fDelay').value = s.alarm_delay_s; $('editTitle').textContent = 'Sensor settings · ' + s.name; $('repSensor').value = mac; }
+  loadChart(); loadSensors();
+}
+
+async function loadChart() {
+  if (!selected) return;
+  const d = await api(`/api/sensors/${selected}/readings?hours=${hours}`);
+  const s = d.sensor, st = d.stats;
+  $('chartTitle').textContent = s.name; $('chartSub').textContent = `${s.location} · safe range ${s.min_temp} to ${s.max_temp} °C`;
+  const labels = d.readings.map(r => r.ts.slice(hours > 24 ? 5 : 11, 16));
+  const temps = d.readings.map(r => r.temp);
+  const ds = [
+    { label: 'Temperature', data: temps, borderColor: '#0e7490', backgroundColor: 'rgba(14,116,144,.08)', fill: true, tension: .25, pointRadius: 0, borderWidth: 2 },
+    { label: 'Max', data: temps.map(() => s.max_temp), borderColor: '#dc2626', borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5 },
+    { label: 'Min', data: temps.map(() => s.min_temp), borderColor: '#2563eb', borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5 }];
+  if (chart) { chart.data.labels = labels; chart.data.datasets = ds; chart.update('none'); }
+  else chart = new Chart($('chart'), { type: 'line', data: { labels, datasets: ds }, options: { animation: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { display: false } }, scales: { x: { ticks: { maxTicksLimit: 8 }, grid: { display: false } } } } });
+  const items = [[fmt(st.min), 'Min'], [fmt(st.max), 'Max'], [fmt(st.avg), 'Average'], [fmt(st.mkt), 'MKT'], [fmt(st.in_range_pct, '%'), 'In range'], [st.excursions + ' · ' + st.excursion_minutes + ' min', 'Excursions']];
+  $('stats').innerHTML = items.map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('');
+}
+
+async function loadAlerts() {
+  const list = await api('/api/alerts?limit=60' + ($('onlyOpen').checked ? '&unacked=true' : ''));
+  $('alerts').innerHTML = list.length ? list.map(a => {
+    const needsAck = ['HIGH', 'LOW', 'OFFLINE'].includes(a.kind) && !a.ack_by;
+    return `<div class="alert k-${a.kind}"><span class="t">${a.ts.slice(5, 16)}</span><b>${a.kind} · ${esc(a.name || a.mac)}</b>
+      <div style="font-size:13px;margin-top:2px">${esc(a.message)}</div>
+      ${a.sent_via ? `<div class="muted">Sent via ${esc(a.sent_via)}</div>` : ''}
+      ${a.ack_by ? `<div class="muted" style="color:var(--ok)">✓ ${esc(a.ack_by)}${a.ack_note ? ': ' + esc(a.ack_note) : ''}</div>` : ''}
+      ${needsAck ? `<form class="row" style="margin-top:6px" onsubmit="ackAlert(event, ${a.id})"><input name="by" placeholder="Your name" required style="width:110px"><input name="note" placeholder="Action taken" style="flex:1"><button class="btn">Ack</button></form>` : ''}</div>`;
+  }).join('') : '<div class="muted">No alerts 🎉</div>';
+  const fresh = list.filter(a => !known.has(a.id) && ['HIGH', 'LOW', 'OFFLINE'].includes(a.kind));
+  if (known.size && fresh.length) document.title = `⚠ ${fresh[0].kind} · ColdTrack`;
+  list.forEach(a => known.add(a.id));
+}
+
+async function ackAlert(ev, id) {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  await api(`/api/alerts/${id}/ack`, { method: 'POST', body: JSON.stringify({ by: f.get('by'), note: f.get('note') || '' }) });
+  document.title = 'ColdTrack · Cold-Chain Monitoring'; loadAlerts();
+}
+
+async function loadHealth() {
+  const h = await api('/api/health');
+  $('org').textContent = h.org + ' · cold-chain temperature monitoring';
+  $('feed').innerHTML = `<span class="dot" style="background:${h.mqtt.connected ? '#4ade80' : '#f87171'}"></span>${h.mqtt.connected ? 'Gateway feed live' : 'Broker offline'} · ${h.messages} msgs`;
+  const ch = await api('/api/notifications');
+  $('channels').innerHTML = Object.entries(ch).map(([k, on]) => `<span class="pill ${on ? 'OK' : 'OFFLINE'}">${k.toUpperCase()} ${on ? 'ON' : 'OFF'}</span>`).join('');
+}
+
+async function testAlert() {
+  try { const r = await api('/api/notifications/test', { method: 'POST' }); $('testMsg').textContent = 'Result: ' + JSON.stringify(r); }
+  catch (e) { $('testMsg').textContent = e.message; }
+}
+
+async function saveSensor(ev) {
+  ev.preventDefault();
+  const body = { mac: $('fMac').value, name: $('fName').value, location: $('fLoc').value, min_temp: +$('fMin').value, max_temp: +$('fMax').value, alarm_delay_s: +$('fDelay').value };
+  const exists = sensors.some(s => s.mac === body.mac.toUpperCase().replace(/[^0-9A-F]/g, ''));
+  try {
+    await api(exists ? '/api/sensors/' + body.mac : '/api/sensors', { method: exists ? 'PUT' : 'POST', body: JSON.stringify(body) });
+    $('formMsg').textContent = '✓ Saved'; loadSensors(); loadChart();
+  } catch (e) { $('formMsg').textContent = e.message; }
+}
+
+function downloadReport() {
+  const mac = $('repSensor').value;
+  window.location = `/api/reports/compliance.pdf?mac=${mac}&start=${$('repFrom').value}&end=${$('repTo').value}`;
+}
+
+document.querySelectorAll('#hours button').forEach(b => b.onclick = () => {
+  hours = +b.dataset.h; document.querySelectorAll('#hours button').forEach(x => x.classList.toggle('on', x === b)); loadChart();
+});
+$('onlyOpen').onchange = loadAlerts;
+const today = new Date(), wk = new Date(Date.now() - 6 * 864e5);
+$('repTo').value = today.toISOString().slice(0, 10); $('repFrom').value = wk.toISOString().slice(0, 10);
+setInterval(() => $('clock').textContent = new Date().toLocaleTimeString(), 1000);
+
+loadSensors(); loadAlerts(); loadHealth();
+setInterval(loadSensors, 3000); setInterval(loadAlerts, 5000); setInterval(loadHealth, 10000); setInterval(loadChart, 30000);
+</script>
+</body>
+</html>
